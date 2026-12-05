@@ -57,6 +57,11 @@ export function buildAss(allWords, clipStart, clipEnd, opts = {}) {
     posY = null, // center the captions on this y (e.g. the split line in gaming layout)
     watermark = '',
     wmOpacity = 0.35,
+    playW = W, // canvas size (default 9:16); use 1920x1080 for landscape videos
+    playH = H,
+    topText = '', // text kept on screen for the whole clip (e.g. film title + part)
+    topY = 0,
+    topSize = 52,
   } = opts;
 
   const raw = allWords
@@ -82,8 +87,8 @@ export function buildAss(allWords, clipStart, clipEnd, opts = {}) {
 
   const header = `[Script Info]
 ScriptType: v4.00+
-PlayResX: ${W}
-PlayResY: ${H}
+PlayResX: ${playW}
+PlayResY: ${playH}
 WrapStyle: 0
 ScaledBorderAndShadow: yes
 
@@ -91,6 +96,7 @@ ScaledBorderAndShadow: yes
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Cap,${fontName},${fontSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,2,2,50,50,${marginV},1
 Style: WM,${fontName},24,&H${alphaHex(wmOpacity)}FFFFFF,&H00FFFFFF,&H${alphaHex(wmOpacity * 0.6)}000000,&H00000000,-1,0,0,0,100,100,1,0,1,1,0,2,40,40,34,1
+Style: Top,${fontName},${topSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,40,40,0,1
 Style: Title,${fontName},46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,3,14,0,8,60,60,150,1
 
 [Events]
@@ -98,7 +104,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
 
   const lines = [];
-  const pos = posY != null ? `{\\an5\\pos(${W / 2},${Math.round(posY)})}` : '';
+  const pos = posY != null ? `{\\an5\\pos(${playW / 2},${Math.round(posY)})}` : '';
+  if (topText) {
+    for (const [i, t] of String(topText).split('\n').entries()) {
+      lines.push(`Dialogue: 1,${assTime(0)},${assTime(clipEnd - clipStart + 1)},Top,,0,0,0,,{\\an5\\pos(${playW / 2},${Math.round(topY + i * topSize * 1.25)})}${clean(t)}`);
+    }
+  }
   if (watermark) {
     lines.push(`Dialogue: 2,${assTime(0)},${assTime(clipEnd - clipStart + 1)},WM,,0,0,0,,${clean(watermark)}`);
   }

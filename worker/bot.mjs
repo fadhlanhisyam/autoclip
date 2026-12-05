@@ -26,6 +26,8 @@ function readJsonEarly(p) {
 }
 const MAX_UPLOAD = 49 * 1024 * 1024; // Telegram bot limit is 50 MB
 const LAYOUT_TIMEOUT = 15 * 60 * 1000; // no answer on the preview -> continue with it
+const NASKAH_TIMEOUT = 30 * 60 * 1000; // no answer on the film script -> continue with it
+const VIDEO_EXT = /\.(mp4|mkv|avi|mov|m4v|webm|ts)$/i;
 
 const readJson = (p, d) => {
   try {
@@ -141,6 +143,8 @@ async function setup() {
 
 const HELP = `<b>Cara pakai</b>
 • Kirim <b>link YouTube</b> → pilih 🎮 Gaming / 🛍 Produk / 🎙 Podcast
+• Kirim link → 🎬 <b>Film</b> = alur cerita film dengan narasi suara AI
+• <code>/film</code> → pilih file film yang ada di folder <i>Videos\\Film</i> di PC
 • <code>/niche skincare</code> → cari podcast yang membahas produk skincare & klipkan
 • <code>/status</code> → lihat pekerjaan yang sedang jalan
 • <code>/batal</code> → hentikan pekerjaan sekarang
@@ -160,7 +164,7 @@ function enqueue(job) {
   if (!current) runNext();
 }
 
-const IMPORTANT = /===|Klip \d+|✓|✗|⏳|AI memilih|momen|Transkrip (hanya|seluruh)|Download audio|Merender|GAGAL|Selesai|☁|Video terpilih|kandidat|tidak menjelaskan|mencoba podcast|Upload/;
+const IMPORTANT = /Transkrip dialog|Naskah|naskah|suara \d|narator|Render (Part|video)|potongan \d|Download film|Mengecek suara|cadangan|✓|✗|⏳|AI memilih|momen|Transkrip (hanya|seluruh)|Download audio|Merender|GAGAL|Selesai|☁|Video terpilih|kandidat|tidak menjelaskan|mencoba podcast|Upload/;
 
 async function runNext() {
   const job = queue.shift();
@@ -172,7 +176,10 @@ async function runNext() {
   const result = path.join(JOBS, `result-${Date.now()}.json`);
   let script;
   let args;
-  if (job.mode === 'gaming') {
+  if (job.mode === 'film') {
+    script = 'film.mjs';
+    args = ['--bot', '--source', job.url || job.file, '--format', String(job.format || 1), '--result', result];
+  } else if (job.mode === 'gaming') {
     script = 'gaming.mjs';
     args = ['--bot', '--link', job.url, '--result', result, ...(job.corner ? ['--corner', String(job.corner)] : [])];
   } else if (job.mode === 'niche') {
@@ -182,7 +189,7 @@ async function runNext() {
     script = 'worker.mjs';
     args = ['--link', job.url, '--result', result, ...(job.mode === 'produk' ? ['--produk'] : [])];
   }
-  const label = job.mode === 'niche' ? `niche "${job.niche}"` : job.url;
+  const label = job.mode === 'niche' ? `niche "${job.niche}"` : job.url || path.basename(job.file || '');
   const statusMsg = await say(`⚙️ <b>${esc(job.mode.toUpperCase())}</b> ${esc(label)}\nMemulai…`);
   const child = spawn(NODE, [path.join(HERE, script), ...args], { cwd: HERE, windowsHide: true });
   current = { job, child, statusMsg, lines: [], layoutMsgs: [], lastEdit: 0, started: Date.now() };
@@ -212,6 +219,7 @@ async function runNext() {
 
 function handleLine(cur, line) {
   if (line.startsWith('@@PREVIEW ')) return sendPreview(cur, line.slice(10).trim());
+  if (line.startsWith('@@NASKAH ')) return sendNaskah(cur, line.slice(9).trim());
   const clean = line.replace(/^\[[\d.:]+\]\s*/, '').trim();
   if (!clean || !IMPORTANT.test(clean)) return;
   log('  ', clean);
@@ -229,7 +237,7 @@ async function updateStatus(cur, force = false) {
     return;
   }
   cur.lastEdit = now;
-  const label = cur.job.mode === 'niche' ? `niche "${cur.job.niche}"` : cur.job.url;
+  const label = cur.job.mode === 'niche' ? `niche "${cur.job.niche}"` : cur.job.url || path.basename(cur.job.file || '');
   const mins = Math.round((now - cur.started) / 60000);
   await tg('editMessageText', {
     chat_id: conf.owner,
@@ -266,6 +274,25 @@ async function sendPreview(cur, file) {
     say('⌛ Tidak ada jawaban, lanjut render dengan posisi ini.');
     layoutAnswer(cur, 'ok');
   }, LAYOUT_TIMEOUT);
+}
+
+async function sendNaskah(cur, file) {
+  try {
+    const m = await sendFile('sendDocument', 'document', file, {
+      caption: '📝 Naskah narasi sudah jadi. Silakan baca dulu.\n✅ = lanjut buat video, 🛑 = batal.\n(Mau edit? Buka NASKAH.txt di PC.)\nTanpa jawaban 30 menit → lanjut otomatis.',
+      reply_markup: kb([[['✅ Lanjut buat video', 'N:ok'], ['🛑 Batal', 'N:batal']]]).reply_markup,
+    });
+    cur.layoutMsgs.push(m.message_id);
+  } catch (e) {
+    log('! kirim naskah gagal:', e.message);
+    cur.child.stdin.write('\n');
+    return;
+  }
+  clearTimeout(cur.layoutTimer);
+  cur.layoutTimer = setTimeout(() => {
+    say('⌛ Tidak ada jawaban, lanjut membuat video dengan naskah ini.');
+    layoutAnswer(cur, 'ok');
+  }, NASKAH_TIMEOUT);
 }
 
 function layoutAnswer(cur, a) {
@@ -357,7 +384,7 @@ async function onMessage(m) {
   if (text === '/status') {
     if (!current) return say(queue.length ? `🕒 Antrian: ${queue.length}` : '💤 Tidak ada pekerjaan. Kirim link YouTube untuk mulai.');
     const mins = Math.round((Date.now() - current.started) / 60000);
-    return say(`⚙️ Sedang: ${esc(current.job.mode)} ${esc(current.job.url || current.job.niche)} (${mins} mnt)\n${esc(current.lines.slice(-4).join('\n'))}\nAntrian: ${queue.length}`);
+    return say(`⚙️ Sedang: ${esc(current.job.mode)} ${esc(current.job.url || current.job.niche || path.basename(current.job.file || ""))} (${mins} mnt)\n${esc(current.lines.slice(-4).join('\n'))}\nAntrian: ${queue.length}`);
   }
   if (text === '/batal') {
     if (!current) return say('Tidak ada pekerjaan yang jalan.');
@@ -366,6 +393,7 @@ async function onMessage(m) {
     else current.child.kill();
     return;
   }
+  if (/^\/film\b/i.test(text)) return listFilms();
   const niche = /^\/niche\s+(.+)/i.exec(text);
   if (niche) return enqueue({ mode: 'niche', niche: niche[1].trim().slice(0, 60) });
 
@@ -374,7 +402,7 @@ async function onMessage(m) {
   for (const url of urls) {
     const k = String(++pid);
     pending.set(k, { url: `https://www.youtube.com/watch?v=${ytId(url)}` });
-    await say(`Mau dijadikan klip apa?\n${esc(url)}`, kb([[['🎮 Gaming', `M:${k}:gaming`], ['🛍 Produk', `M:${k}:produk`], ['🎙 Podcast', `M:${k}:podcast`]]]));
+    await say(`Mau dijadikan klip apa?\n${esc(url)}`, kb([[['🎮 Gaming', `M:${k}:gaming`], ['🛍 Produk', `M:${k}:produk`], ['🎙 Podcast', `M:${k}:podcast`]], [['🎬 Film (alur cerita + narasi AI)', `M:${k}:film`]]]));
   }
 }
 
@@ -388,10 +416,38 @@ async function onCallback(q) {
     if (current?.layoutMsgs.includes(msg.message_id)) layoutAnswer(current, d.slice(2));
     return;
   }
+  if (d.startsWith('N:')) {
+    if (current?.layoutMsgs.includes(msg.message_id)) {
+      if (d === 'N:batal') current.cancelled = true;
+      layoutAnswer(current, d === 'N:batal' ? 'batal' : 'ok');
+    }
+    return;
+  }
+  const ff = /^F:(\d+)$/.exec(d);
+  if (ff) {
+    const file = filmFiles[+ff[1]];
+    if (!file) return;
+    const k = String(++pid);
+    pending.set(k, { file });
+    clearButtons(`🎬 ${path.basename(file)}`);
+    return askFilmFormat(k);
+  }
+  const fm = /^FM:(\d+):([123])$/.exec(d);
+  if (fm) {
+    const p = pending.get(fm[1]);
+    if (!p) return;
+    pending.delete(fm[1]);
+    clearButtons(['', '📱 Short berseri', '🖥 Video panjang', '📱+🖥 Keduanya'][+fm[2]]);
+    return enqueue({ mode: 'film', url: p.url, file: p.file, format: +fm[2] });
+  }
   const mm = /^M:(\d+):(\w+)$/.exec(d);
   if (mm) {
     const p = pending.get(mm[1]);
     if (!p) return;
+    if (mm[2] === 'film') {
+      clearButtons('🎬 Film');
+      return askFilmFormat(mm[1]);
+    }
     if (mm[2] === 'gaming') {
       clearButtons('🎮 Gaming');
       return say(
@@ -415,6 +471,36 @@ async function onCallback(q) {
     clearButtons(['posisi terakhir', 'kiri atas', 'kanan atas', 'kiri bawah', 'kanan bawah', 'tanpa facecam'][+cm[2]]);
     return enqueue({ mode: 'gaming', url: p.url, corner: +cm[2] || null });
   }
+}
+
+// ---------- films stored on the PC ----------
+const FILM_DIR = WCFG.filmInDir || path.join(os.homedir(), 'Videos', 'Film');
+let filmFiles = [];
+async function listFilms() {
+  fs.mkdirSync(FILM_DIR, { recursive: true });
+  const found = [];
+  const walk = (dir, depth) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      let st;
+      try {
+        st = fs.statSync(p);
+      } catch {
+        continue;
+      }
+      if (st.isDirectory() && depth < 2) walk(p, depth + 1);
+      else if (st.isFile() && VIDEO_EXT.test(e.name)) found.push({ p, t: st.mtimeMs });
+    }
+  };
+  try {
+    walk(FILM_DIR, 0);
+  } catch {}
+  filmFiles = found.sort((a, b) => b.t - a.t).slice(0, 20).map((x) => x.p);
+  if (!filmFiles.length) return say(`Belum ada file film di folder:\n<code>${esc(FILM_DIR)}</code>\nTaruh file film (mp4/mkv) di sana, atau kirim link YouTube.`);
+  return say('🎬 Pilih film:', kb(filmFiles.map((p, i) => [[path.basename(p).slice(0, 60), `F:${i}`]])));
+}
+function askFilmFormat(k) {
+  return say('Mau dibuat format apa?', kb([[['📱 Short berseri', `FM:${k}:1`], ['🖥 Video panjang', `FM:${k}:2`]], [['📱+🖥 Keduanya', `FM:${k}:3`]]]));
 }
 
 // keep Windows awake while the bot runs (screen may still turn off)

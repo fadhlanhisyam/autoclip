@@ -96,3 +96,20 @@ Pemakaian (dari HP, di mana saja):
 Klip dikirim ke chat (dan Google Drive kalau SETUP-GDRIVE sudah dijalankan).
 PC harus tetap menyala & online (bot mencegah PC tidur selama berjalan).
 Matikan bot: MATIKAN-BOT.bat
+
+==================================================
+ AUTOCLIP FILM (alur cerita film + narasi suara AI)
+==================================================
+1. Klik dua kali FILM-RECAP.bat
+2. Tempel link YouTube, ATAU seret (drag) file film (mp4/mkv) ke jendela CMD, Enter.
+3. Isi judul film (membantu AI), pilih format (1 short berseri / 2 panjang / 3 keduanya),
+   suara narator (1 Ardi pria / 2 Gadis wanita), watermark.
+4. Program mentranskrip dialog film (sekali saja, disimpan), lalu AI menulis NASKAH.
+5. NASKAH.txt terbuka di Notepad: baca/edit, simpan (Ctrl+S), kembali ke CMD, Enter.
+   [ASLI ...] = suara asli film diputar 2-5 detik. Hapus barisnya kalau tidak mau.
+6. Hasil: Videos\AutoClip Film\<tanggal>\<judul>\
+   - Part 01..NN (vertikal 9:16)  dan/atau  "<judul> - Alur Cerita Lengkap.mp4" (16:9)
+   - NASKAH.txt + CAPTION.txt, dan otomatis ke Google Drive "AutoClip Film".
+Dari HP (bot Telegram): kirim link -> 🎬 Film, atau ketik /film untuk memilih
+file di folder Videos\Film di PC.
+Catatan: film 2 jam = transkrip ±2 jam audio -> bisa ada jeda tunggu kuota gratis (otomatis).
