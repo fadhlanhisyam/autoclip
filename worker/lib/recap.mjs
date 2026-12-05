@@ -49,16 +49,18 @@ export function chapterCount(duration) {
   return Math.max(3, Math.min(12, Math.round(duration / 720))); // ~1 part per 12 film minutes
 }
 
-export function buildRecapPrompt({ title, segments, duration, chapters, notes = '', language = 'id' }) {
+export function buildRecapPrompt({ title, segments, duration, chapters, notes = '', language = 'id', partSeconds = 90 }) {
   const lang = language === 'en' ? 'English' : 'Bahasa Indonesia (santai tapi rapi, gaya narator channel "alur cerita film" Indonesia)';
   const n = chapters || chapterCount(duration);
+  // the AI voice reads about 2.2 words per second; leave room for the part's hook and closing line
+  const words = Math.round((partSeconds - 10) * 2.2);
   return `You are a talented storyteller who writes ORIGINAL narration scripts for film recap videos ("alur cerita film"). The voice-over will be read by an AI voice; the film's own audio is muted under it.
 
 FILM: ${title || '(unknown title — infer from the dialogue)'}
 FILM LENGTH: ${fmtTime(duration)} (${Math.round(duration)} seconds)
 
 Write the whole story of the film in your OWN words, in ${lang}, in chronological order, split into exactly ${n} chapters. Each chapter becomes one short video (part), so each chapter must:
-- be about 170–260 words of narration (≈ 1.5–2 minutes when read aloud),
+- be ${Math.round(words * 0.92)}–${Math.round(words * 1.05)} words of narration in total (STRICT: each part video must last about ${partSeconds} seconds when read aloud),
 - have a "hook": ONE short, intriguing sentence used to open that part (a teaser, not a summary),
 - end at a moment of tension or curiosity so viewers want the next part (except the last chapter, which ends the story).
 

@@ -40,6 +40,7 @@ const f = {
   watermark: '',
   language: 'auto', // language of the film's dialogue (Whisper)
   chapters: 0, // 0 = automatic (~1 part per 12 film minutes)
+  partSeconds: 90, // length of each vertical part
   ...readJson(FILM_CFG, {}),
 };
 const saveF = () => fs.writeFileSync(FILM_CFG, JSON.stringify(f, null, 2));
@@ -371,13 +372,15 @@ async function renderSegment(seg, kind, film, info, dir, out) {
     return len;
   }
   const v = seg.voice;
-  const len = v.dur + 0.3;
+  const tempo = seg.tempo || 1; // >1 = narrator speaks a little faster so the part fits its target length
+  const len = v.dur / tempo + 0.3;
   let start = seg.start;
   if (start + len > duration) start = Math.max(0, duration - len);
-  fs.writeFileSync(path.join(dir, subs), buildAss(v.words, 0, len, assOpts));
+  const words = tempo === 1 ? v.words : v.words.map((w) => ({ ...w, start: w.start / tempo, end: w.end / tempo }));
+  fs.writeFileSync(path.join(dir, subs), buildAss(words, 0, len, assOpts));
   await ffmpeg(
     ['-y', '-ss', start.toFixed(2), '-t', len.toFixed(2), '-i', film, '-i', v.file,
-      '-filter_complex', `${layout(kind, srcW, srcH, subs)};[1:a]aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${len.toFixed(2)},${NORM}[a]`,
+      '-filter_complex', `${layout(kind, srcW, srcH, subs)};[1:a]${tempo !== 1 ? `atempo=${tempo.toFixed(3)},` : ''}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${len.toFixed(2)},${NORM}[a]`,
       '-map', '[v]', '-map', '[a]', '-t', len.toFixed(2), ...VIDEO_OUT, ...AUDIO_OUT, out],
     dir,
   );
@@ -397,6 +400,25 @@ async function renderVideo(name, segs, kind, film, info, dir, outFile, onProgres
   await ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', `${name}.txt`, '-c', 'copy', '-movflags', '+faststart', outFile], dir);
   for (const x of files) fs.rmSync(path.join(dir, x), { force: true });
   return total;
+}
+
+// Keep a vertical part close to its target length (e.g. 90 s):
+// speed the narrator up a little (max 15%), then drop original-audio moments if still too long.
+const segLen = (s, tempo = 1) => (s.t === 'asli' ? Math.max(1, Math.min(6, s.end - s.start)) : s.voice.dur / tempo + 0.3);
+function fitPart(segs, target, partNo) {
+  const total = () => segs.reduce((a, s) => a + segLen(s, s.tempo || 1), 0);
+  if (!target || total() <= target + 2) return;
+  const asli = segs.reduce((a, s) => a + (s.t === 'asli' ? segLen(s) : 0), 0);
+  const voice = total() - asli;
+  let tempo = voice / Math.max(1, target - asli);
+  if (tempo > 1.15) {
+    for (let i = segs.length - 1; i >= 0; i--) if (segs[i].t === 'asli') segs.splice(i, 1);
+    tempo = total() / target;
+  }
+  tempo = Math.min(1.15, Math.max(1, tempo));
+  for (const s of segs) if (s.t === 'vo') s.tempo = tempo;
+  const t = total();
+  log(`    Part ${partNo}: narasi dipercepat ${Math.round((tempo - 1) * 100)}% → ±${Math.round(t)} detik${t > target + 5 ? ` (masih lebih dari ${target} detik; pendekkan narasi part ini di NASKAH.txt kalau perlu)` : ''}`);
 }
 
 // ---------- one film ----------
@@ -432,7 +454,7 @@ async function processFilm(source, { title: titleIn, format } = {}) {
       const r = await api('/api/recap', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title, segments, duration: info.duration, chapters: f.chapters || undefined, notes: f.notes || '', language: 'id' }),
+        body: JSON.stringify({ title, segments, duration: info.duration, chapters: f.chapters || undefined, notes: f.notes || '', language: 'id', partSeconds: f.partSeconds }),
       });
       if (!r.chapters?.length) throw new Error('AI tidak menghasilkan naskah');
       if (!r.title) r.title = title;
@@ -487,6 +509,7 @@ async function processFilm(source, { title: titleIn, format } = {}) {
           ...beatSegs(ch),
           { t: 'vo', start: last.end, voice: voice.get(partOutro(i)) },
         ].map((s) => ({ ...s, top }));
+        fitPart(segs, f.partSeconds, i + 1);
         const name = `Part ${String(i + 1).padStart(2, '0')} - ${safeName(filmTitle, 60)}.mp4`;
         log(`  Render Part ${i + 1}/${n} (vertikal)…`);
         const len = await renderVideo(`p${i}`, segs, 'short', src.file, info, dir, path.join(outDir, name), (a, b) => {

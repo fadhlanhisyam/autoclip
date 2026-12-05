@@ -27,6 +27,7 @@ export async function POST(req) {
     chapters: Math.min(15, Math.max(1, Number(body.chapters) || 0)) || undefined,
     notes: String(body.notes || '').slice(0, 800),
     language: body.language === 'en' ? 'en' : 'id',
+    partSeconds: Math.min(180, Math.max(30, Number(body.partSeconds) || 90)),
   });
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
