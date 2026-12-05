@@ -49,11 +49,35 @@ export function chapterCount(duration) {
   return Math.max(3, Math.min(12, Math.round(duration / 720))); // ~1 part per 12 film minutes
 }
 
-export function buildRecapPrompt({ title, segments, duration, chapters, notes = '', language = 'id', partSeconds = 90 }) {
-  const lang = language === 'en' ? 'English' : 'Bahasa Indonesia (santai tapi rapi, gaya narator channel "alur cerita film" Indonesia)';
+// visual: [{t, desc, kid}] what is on screen at time t (from the frames the AI looked at)
+export function timelineText(segments, visual = [], maxChars = 170000) {
+  if (!visual.length) return dialogueText(segments, 20, maxChars);
+  const vis = visual.map((v) => ({ t: v.t, line: `[${fmtTime(v.t)}] 👁 ${v.desc}${v.kid === false ? ' (NOT for kids)' : ''}` }));
+  const dia = dialogueText(segments, 20, Math.max(20000, maxChars - vis.reduce((a, v) => a + v.line.length + 1, 0)))
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const m = /^\[([\d:]+)\]/.exec(line);
+      return { t: m ? parseTime(m[1]) : 0, line: line.replace(/^(\[[\d:]+\])/, '$1 💬') };
+    });
+  return [...vis, ...dia]
+    .sort((a, b) => a.t - b.t)
+    .map((x) => x.line)
+    .join('\n');
+}
+
+export function buildRecapPrompt({ title, segments, duration, chapters, notes = '', language = 'id', partSeconds = 90, visual = [], audience = 'umum' }) {
+  const kids = audience === 'anak';
+  const lang =
+    language === 'en'
+      ? 'English'
+      : kids
+        ? 'Bahasa Indonesia untuk ANAK-ANAK (7–12 tahun): kalimat pendek, kata-kata sederhana, hangat dan ceria seperti kakak pendongeng'
+        : 'Bahasa Indonesia (santai tapi rapi, gaya narator channel "alur cerita film" Indonesia)';
   const n = chapters || chapterCount(duration);
   // the AI voice reads about 2.2 words per second; leave room for the part's hook and closing line
-  const words = Math.round((partSeconds - 10) * 2.2);
+  // ~2 words per second, plus short pauses between lines, the part's hook and its closing line
+  const words = Math.round((partSeconds - 14) * 2.0);
   return `You are a talented storyteller who writes ORIGINAL narration scripts for film recap videos ("alur cerita film"). The voice-over will be read by an AI voice; the film's own audio is muted under it.
 
 FILM: ${title || '(unknown title — infer from the dialogue)'}
@@ -66,11 +90,17 @@ Write the whole story of the film in your OWN words, in ${lang}, in chronologica
 
 Style rules:
 - Third person, present tense, vivid and easy to follow ("Seorang pria bernama ... terbangun di ..."). Explain who characters are and why things matter. Use character names from the dialogue.
+- Narrate what the viewer SEES at that moment: each beat describes the scenes shown during its time range, in the same order, so picture and words match.${
+    kids
+      ? `
+- AUDIENCE: CHILDREN. Tell it like a warm storyteller ("Teman-teman, coba tebak apa yang terjadi..."). No swearing, no gore, no detailed violence, no romance/sexual content, nothing terrifying: soften those parts ("mereka bertarung", "dia terluka") and keep it hopeful. Point beats only at footage that is suitable for children (avoid frames marked NOT for kids). The last chapter may end with a short, gentle lesson (pesan moral).`
+      : ''
+  }
 - Do NOT copy dialogue lines word for word; retell. No timestamps, no "di menit ke-...", no emojis inside narration.
 - Write numbers and abbreviations the way they should be spoken.
 - Each beat is 1–3 sentences (10–45 words).
 
-Every beat points to the film moment to show while it is read: "start" and "end" in seconds of the film, taken from the dialogue timestamps below (for silent/visual scenes, estimate between the nearest dialogue lines). Beats must move forward through the film.
+Every beat points to the film footage to show while it is read: "start" = when the first thing the beat talks about appears on screen, "end" = when the last thing it talks about is over. Keep ranges tight (usually 5–40 seconds) and exact: use the 👁 (what is on screen) and 💬 (dialogue) timestamps below. Beats must move forward through the film.
 
 You may also add a few ORIGINAL-AUDIO beats: {"t":"asli","start":..,"end":..} = 2–5 seconds where the film's own sound plays with no narration (a powerful line, a scream, an explosion). At most 2 per chapter and never two in a row. Point them at a real dialogue timestamp.
 
@@ -79,8 +109,8 @@ ${notes ? `\nExtra instructions from the user: ${notes}\n` : ''}
 Respond with ONLY valid JSON, no markdown, exactly in this shape:
 {"title":"film title","intro":"...","outro":"...","chapters":[{"hook":"...","beats":[{"t":"vo","text":"...","start":12.5,"end":30.0},{"t":"asli","start":95.0,"end":98.5}]}]}
 
-FILM DIALOGUE (timestamps = minutes:seconds or hours:minutes:seconds into the film):
-${segments.length ? dialogueText(segments) : '(no dialogue transcript available — rely on what you know about this film and spread the beats evenly over the running time)'}`;
+FILM TIMELINE (timestamps = minutes:seconds or hours:minutes:seconds into the film; 👁 = what is on screen, 💬 = dialogue):
+${segments.length || visual.length ? timelineText(segments, visual) : '(no transcript available — rely on what you know about this film and spread the beats evenly over the running time)'}`;
 }
 
 // Parse + clean the AI answer: times clamped to the film, moving forward,

@@ -113,3 +113,13 @@ Matikan bot: MATIKAN-BOT.bat
 Dari HP (bot Telegram): kirim link -> 🎬 Film, atau ketik /film untuk memilih
 file di folder Videos\Film di PC.
 Catatan: film 2 jam = transkrip ±2 jam audio -> bisa ada jeda tunggu kuota gratis (otomatis).
+
+--- AUTOCLIP FILM: pembaruan ---
+- TES-SUARA.bat  -> membuat contoh semua suara narator (normal & ceria) di
+  Videos\AutoClip Film\TES SUARA. Dengarkan, lalu pilih nomornya di FILM-RECAP.bat.
+- Penonton anak-anak: naskah gaya pendongeng, kata sederhana, tanpa kekerasan detail;
+  adegan yang tidak cocok untuk anak dihindari.
+- AI "melihat" film (gambar tiap beberapa detik) supaya narasi pas dengan adegan.
+  Analisis ini sekali per film lalu disimpan.
+- Musik latar: taruh file musik bebas royalti (mp3) di Videos\AutoClip Film\MUSIK.
+  Otomatis dipakai, dan mengecil saat narator bicara. Kosongkan folder kalau tidak mau.

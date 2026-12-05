@@ -35,14 +35,19 @@ const cfg = { site: 'https://autoclip-gray.vercel.app', password: '', ...readJso
 const FILM_CFG = path.join(HERE, 'film.json');
 const f = {
   format: 3, // 1 short berseri, 2 panjang, 3 keduanya
-  voice: 'ardi',
-  rate: '+10%',
+  voice: 'id-ID-GadisNeural',
+  rate: '-5%', // a little slower than normal: easier to follow, especially for children
+  pitch: '+0Hz',
+  audience: 'anak', // 'anak' = children (gentle storyteller, kid-safe footage) | 'umum'
+  musicVolume: 0.18,
   watermark: '',
   language: 'auto', // language of the film's dialogue (Whisper)
   chapters: 0, // 0 = automatic (~1 part per 12 film minutes)
   partSeconds: 90, // length of each vertical part
   ...readJson(FILM_CFG, {}),
 };
+// settings saved by the first version (fast +10% narration) -> new calmer defaults
+if (!f.v2) Object.assign(f, { v2: true, rate: '-5%', pitch: '+0Hz', audience: 'anak' });
 const saveF = () => fs.writeFileSync(FILM_CFG, JSON.stringify(f, null, 2));
 
 // command-line options (Telegram bot): --bot --source X --format 1|2|3 --title T --result FILE
@@ -63,6 +68,7 @@ const FONT = cfg.font || path.join(ROOT, 'public', 'fonts', 'Poppins-Bold.ttf');
 const OUT_ROOT = cfg.filmOutDir || path.join(os.homedir(), 'Videos', 'AutoClip Film');
 const WORK = path.join(HERE, 'work');
 const CACHE = path.join(HERE, 'cache');
+const MUSIC_DIR = cfg.musicDir || path.join(OUT_ROOT, 'MUSIK');
 
 const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Jakarta' });
 const LOGFILE = path.join(HERE, 'logs', `film-${today}.log`);
@@ -164,7 +170,17 @@ async function api(pathname, init = {}, tries = 3) {
 }
 
 // ---------- voice ----------
-const voiceId = () => VOICES[f.voice] || f.voice || VOICES.ardi;
+// Indonesian voices + expressive multilingual voices (they read Indonesian text too)
+const VOICE_CHOICES = [
+  { id: 'id-ID-GadisNeural', name: 'Gadis (wanita, Indonesia)' },
+  { id: 'id-ID-ArdiNeural', name: 'Ardi (pria, Indonesia)' },
+  { id: 'en-US-AvaMultilingualNeural', name: 'Ava (wanita, ekspresif)' },
+  { id: 'en-US-EmmaMultilingualNeural', name: 'Emma (wanita, ceria)' },
+  { id: 'en-US-AndrewMultilingualNeural', name: 'Andrew (pria, hangat)' },
+  { id: 'en-US-BrianMultilingualNeural', name: 'Brian (pria, santai)' },
+];
+const voiceId = () => VOICES[f.voice] || f.voice || VOICES.gadis;
+const voiceName = () => (VOICE_CHOICES.find((v) => v.id === voiceId()) || { name: voiceId() }).name;
 
 // Windows' own voice as a last resort (only if an Indonesian voice is installed)
 async function sapiTTS(text, wavFile) {
@@ -183,7 +199,7 @@ let useSapi = false;
 async function tts(text) {
   const dir = path.join(CACHE, 'tts');
   fs.mkdirSync(dir, { recursive: true });
-  const key = hash(`${voiceId()}|${f.rate}|${useSapi}|${text}`);
+  const key = hash(`${voiceId()}|${f.rate}|${f.pitch}|${useSapi}|${text}`);
   const meta = path.join(dir, `${key}.json`);
   const cached = readJson(meta, null);
   if (cached && fs.existsSync(cached.file)) return cached;
@@ -193,7 +209,7 @@ async function tts(text) {
     let lastErr;
     for (let i = 0; i < 4 && !file; i++) {
       try {
-        const r = await synthesize(text, { voice: voiceId(), rate: f.rate });
+        const r = await synthesize(text, { voice: voiceId(), rate: f.rate, pitch: f.pitch });
         file = path.join(dir, `${key}.mp3`);
         fs.writeFileSync(file, r.audio);
         words = r.words;
@@ -228,7 +244,7 @@ async function tts(text) {
 
 async function checkVoice() {
   try {
-    await synthesize('Tes suara.', { voice: voiceId(), rate: f.rate });
+    await synthesize('Tes suara.', { voice: voiceId(), rate: f.rate, pitch: f.pitch });
     return true;
   } catch (e) {
     log(`  ! Suara AI Microsoft tidak bisa dihubungi (${e.message}).`);
@@ -243,6 +259,35 @@ async function checkVoice() {
       throw Object.assign(new Error(`Suara AI tidak tersedia: ${e.message}. Cek koneksi internet lalu coba lagi; kalau tetap HTTP 403, Microsoft mengubah sistemnya lagi (kabari Claude untuk update).`), { fatal: true });
     }
   }
+}
+
+// TES-SUARA.bat: every voice reads the same short story, so the user can pick by ear
+async function voiceSamples() {
+  const outDir = path.join(OUT_ROOT, 'TES SUARA');
+  fs.mkdirSync(outDir, { recursive: true });
+  const text =
+    'Halo teman-teman! Di sebuah desa kecil, hiduplah seorang anak pemberani bernama Raka. Suatu hari, dia menemukan peta harta karun di bawah tempat tidurnya. Wah, ke mana ya peta itu akan membawanya? Yuk, kita simak ceritanya!';
+  const styles = [
+    { tag: 'normal', rate: '-5%', pitch: '+0Hz' },
+    { tag: 'ceria', rate: '+0%', pitch: '+6Hz' },
+  ];
+  let i = 0;
+  for (const v of VOICE_CHOICES) {
+    i++;
+    for (const st of styles) {
+      try {
+        const r = await synthesize(text, { voice: v.id, rate: st.rate, pitch: st.pitch });
+        const name = `${i} - ${v.name} - ${st.tag}.mp3`.replace(/[<>:"/\\|?*]/g, '');
+        fs.writeFileSync(path.join(outDir, name), r.audio);
+        log(`  ✓ ${name}`);
+      } catch (e) {
+        log(`  ✗ ${v.name} (${st.tag}): ${e.message}`);
+      }
+    }
+  }
+  log(`Contoh suara ada di: ${outDir}`);
+  log('Dengarkan, lalu saat menjalankan FILM-RECAP.bat pilih nomor suaranya (dan gaya normal/ceria).');
+  if (process.platform === 'win32') spawn('explorer', [outDir], { detached: true, stdio: 'ignore' }).unref();
 }
 
 // ---------- source ----------
@@ -325,19 +370,75 @@ async function reviewScript(file) {
   if (a === 'batal') throw Object.assign(new Error('dibatalkan'), { fatal: true });
 }
 
-// ---------- render ----------
-const OUT = {
-  short: { w: 1080, h: 1920 },
-  long: { w: 1920, h: 1080 },
-};
+// ---------- what is on screen: shot changes + AI descriptions of frames ----------
+async function sceneCuts(film, key) {
+  const file = path.join(CACHE, `film-${key}-cuts.json`);
+  const cached = readJson(file, null);
+  if (cached) return cached;
+  log('  Mendeteksi pergantian shot (sekali saja, bisa beberapa menit)…');
+  const r = await run(FFMPEG, ['-hide_banner', '-hwaccel', 'auto', '-i', film, '-an', '-sn', '-dn', '-vf', 'scale=160:-2,select=gt(scene\\,0.3),showinfo', '-f', 'null', '-']);
+  const cuts = [...r.err.matchAll(/pts_time:\s*([\d.]+)/g)].map((m) => +Number(m[1]).toFixed(2));
+  fs.mkdirSync(CACHE, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cuts));
+  log(`  ${cuts.length} pergantian shot.`);
+  return cuts;
+}
 
-function layout(kind, srcW, srcH, subs) {
+// frames every few seconds -> grids of 12 with timestamps -> Gemini describes them
+async function visualLog(film, key, duration, dir) {
+  const file = path.join(CACHE, `film-${key}-visual.json`);
+  const cache = readJson(file, { frames: [], doneSheets: 0, done: false });
+  if (cache.done) return cache.frames;
+  const every = Math.max(4, Math.min(12, Math.round(duration / 480)));
+  const sheetsDir = path.join(dir, 'sheets');
+  fs.mkdirSync(sheetsDir, { recursive: true });
+  log(`  AI melihat adegan film (1 gambar tiap ±${every} detik)…`);
+  const vf =
+    `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${every}),showinfo,scale=320:-2,` +
+    `drawtext=fontfile=fonts/Poppins-Bold.ttf:text='%{pts\\:hms}':x=6:y=6:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=3,tile=4x3`;
+  const r = await run(FFMPEG, ['-hide_banner', '-skip_frame', 'nokey', '-i', film, '-an', '-sn', '-dn', '-vf', vf, '-fps_mode', 'vfr', '-q:v', '5', path.join('sheets', 's_%04d.jpg')], { cwd: dir });
+  const times = [...r.err.matchAll(/pts_time:\s*([\d.]+)/g)].map((m) => +Number(m[1]).toFixed(1));
+  const sheets = fs.readdirSync(sheetsDir).filter((x) => x.endsWith('.jpg')).sort();
+  if (!sheets.length || !times.length) {
+    log('  ! Gambar adegan tidak bisa diambil, lanjut tanpa.');
+    return cache.frames;
+  }
+  const BATCH = 6;
+  for (let i = cache.doneSheets; i < sheets.length; i += BATCH) {
+    const batch = sheets.slice(i, i + BATCH).map((name, j) => ({
+      b64: fs.readFileSync(path.join(sheetsDir, name)).toString('base64'),
+      times: times.slice((i + j) * 12, (i + j) * 12 + 12),
+    })).filter((s) => s.times.length);
+    if (!batch.length) break;
+    log(`    adegan ${Math.min(i + BATCH, sheets.length)}/${sheets.length}`);
+    try {
+      const res = await api('/api/scenes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sheets: batch }) }, 2);
+      cache.frames.push(...(res.frames || []));
+      cache.doneSheets = i + BATCH;
+      fs.writeFileSync(file, JSON.stringify(cache));
+    } catch (e) {
+      if (e.fatal) throw e;
+      log(`  ! AI belum bisa melihat sisa adegan (${String(e.message).slice(0, 120)}). Lanjut dengan yang sudah ada; bagian ini dilanjutkan saat dijalankan lagi.`);
+      return cache.frames;
+    }
+    await sleep(4000); // stay under the free per-minute limit
+  }
+  cache.done = true;
+  fs.writeFileSync(file, JSON.stringify(cache));
+  return cache.frames;
+}
+
+// ---------- render ----------
+const LEAD = 0.45; // picture shows a moment before the narrator speaks
+const TAIL = 0.35; // short breath after each line
+
+function layout(kind, input, subs) {
   const fonts = `:fontsdir=fonts`;
   if (kind === 'long') {
-    return `[0:v]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30${subs ? `,ass=${subs}${fonts}` : ''}[v]`;
+    return `${input}scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30${subs ? `,ass=${subs}${fonts}` : ''}[v]`;
   }
   return (
-    `[0:v]split[a][b];` +
+    `${input}split[a][b];` +
     `[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:2,eq=brightness=-0.15[bg];` +
     `[b]scale=1080:-2[fg];` +
     `[bg][fg]overlay=0:(H-h)/2,setsar=1,fps=30${subs ? `,ass=${subs}${fonts}` : ''}[v]`
@@ -355,6 +456,47 @@ const AUDIO_OUT = ['-c:a', 'aac', '-b:a', '160k', '-ar', '48000', '-ac', '2'];
 const VIDEO_OUT = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21', '-pix_fmt', 'yuv420p', '-r', '30'];
 const NORM = 'loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000';
 
+// film context for choosing footage: shot changes + frames unsuitable for kids
+const ctx = { cuts: [], unsafe: [], every: 8 };
+const isUnsafe = (t, len) => f.audience === 'anak' && ctx.unsafe.some((u) => u >= t - ctx.every / 2 && u <= t + len + ctx.every / 2);
+function snapToCut(t, lo, hi) {
+  // start a shot exactly at a nearby shot change, so we never start in the middle of a camera move
+  let best = null;
+  for (const c of ctx.cuts) {
+    if (c < lo || c > hi) continue;
+    if (best === null || Math.abs(c - t) < Math.abs(best - t)) best = c;
+  }
+  return best ?? t;
+}
+
+// footage for one narrated line: one continuous shot, or several shots spread over
+// the beat's range so the picture keeps up with what is being told
+function planShots(seg, len, duration) {
+  const start = Math.max(0, Math.min(seg.start, duration - 1));
+  const end = Math.max(start, Math.min(seg.end ?? start, duration));
+  const range = end - start;
+  const fit = (s, l) => Math.max(0, Math.min(s, duration - l));
+  if (range <= len * 1.3) {
+    let s = fit(snapToCut(start, start - 1.5, start + 1.0), len);
+    for (let tries = 0; tries < 6 && isUnsafe(s, len); tries++) s = fit(s + len, len);
+    return [{ s, l: len }];
+  }
+  const n = Math.max(2, Math.min(6, Math.round(len / 3.2)));
+  const l = len / n;
+  const shots = [];
+  let prevEnd = -1;
+  for (let i = 0; i < n; i++) {
+    const target = start + (i * (range - l)) / (n - 1);
+    let s = snapToCut(target, target - 1.5, target + 1.5);
+    if (s < prevEnd) s = prevEnd;
+    for (let tries = 0; tries < 4 && isUnsafe(s, l); tries++) s += l;
+    s = fit(s, l);
+    shots.push({ s, l });
+    prevEnd = s + l;
+  }
+  return shots;
+}
+
 async function renderSegment(seg, kind, film, info, dir, out) {
   const { w: srcW, h: srcH, duration } = info;
   const subs = `${path.basename(out, '.mp4')}.ass`;
@@ -367,24 +509,62 @@ async function renderSegment(seg, kind, film, info, dir, out) {
     const len = Math.max(1, Math.min(6, seg.end - seg.start));
     const start = Math.max(0, Math.min(seg.start, duration - len));
     fs.writeFileSync(path.join(dir, subs), buildAss([], 0, len, assOpts));
-    const audio = info.hasAudio ? `[0:a]aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.15,afade=t=out:st=${(len - 0.2).toFixed(2)}:d=0.2,${NORM}[a]` : `anullsrc=r=48000:cl=stereo,atrim=0:${len}[a]`;
-    await ffmpeg(['-y', '-ss', start.toFixed(2), '-t', len.toFixed(2), '-i', film, '-filter_complex', `${layout(kind, srcW, srcH, subs)};${audio}`, '-map', '[v]', '-map', '[a]', '-t', len.toFixed(2), ...VIDEO_OUT, ...AUDIO_OUT, out], dir);
+    const audio = info.hasAudio
+      ? `[0:a]aresample=48000,aformat=channel_layouts=stereo,afade=t=in:d=0.15,afade=t=out:st=${(len - 0.2).toFixed(2)}:d=0.2,${NORM}[a]`
+      : `anullsrc=r=48000:cl=stereo,atrim=0:${len}[a]`;
+    await ffmpeg(['-y', '-ss', start.toFixed(2), '-t', len.toFixed(2), '-i', film, '-filter_complex', `${layout(kind, '[0:v]', subs)};${audio}`, '-map', '[v]', '-map', '[a]', '-t', len.toFixed(2), ...VIDEO_OUT, ...AUDIO_OUT, out], dir);
     return len;
   }
   const v = seg.voice;
-  const tempo = seg.tempo || 1; // >1 = narrator speaks a little faster so the part fits its target length
-  const len = v.dur / tempo + 0.3;
-  let start = seg.start;
-  if (start + len > duration) start = Math.max(0, duration - len);
-  const words = tempo === 1 ? v.words : v.words.map((w) => ({ ...w, start: w.start / tempo, end: w.end / tempo }));
+  const tempo = seg.tempo || 1;
+  const speech = v.dur / tempo;
+  const len = LEAD + speech + TAIL;
+  const shots = planShots(seg, len, duration);
+  const words = v.words.map((w) => ({ ...w, start: LEAD + w.start / tempo, end: LEAD + w.end / tempo }));
   fs.writeFileSync(path.join(dir, subs), buildAss(words, 0, len, assOpts));
+  const inputs = shots.flatMap((sh) => ['-ss', sh.s.toFixed(2), '-t', (sh.l + 0.05).toFixed(2), '-i', film]);
+  const k = shots.length;
+  const vid =
+    k === 1
+      ? layout(kind, '[0:v]', subs)
+      : `${shots.map((sh, i) => `[${i}:v]trim=duration=${sh.l.toFixed(3)},setpts=PTS-STARTPTS,fps=30,setsar=1[s${i}]`).join(';')};` +
+        `${shots.map((_, i) => `[s${i}]`).join('')}concat=n=${k}:v=1:a=0[cat];${layout(kind, '[cat]', subs)}`;
+  const ms = Math.round(LEAD * 1000);
   await ffmpeg(
-    ['-y', '-ss', start.toFixed(2), '-t', len.toFixed(2), '-i', film, '-i', v.file,
-      '-filter_complex', `${layout(kind, srcW, srcH, subs)};[1:a]${tempo !== 1 ? `atempo=${tempo.toFixed(3)},` : ''}aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:${len.toFixed(2)},${NORM}[a]`,
+    ['-y', ...inputs, '-i', v.file,
+      '-filter_complex', `${vid};[${k}:a]${tempo !== 1 ? `atempo=${tempo.toFixed(3)},` : ''}aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms},apad,atrim=0:${len.toFixed(2)},${NORM}[a]`,
       '-map', '[v]', '-map', '[a]', '-t', len.toFixed(2), ...VIDEO_OUT, ...AUDIO_OUT, out],
     dir,
   );
   return len;
+}
+
+// optional background music from the MUSIK folder, quieter whenever the narrator talks
+function pickMusic() {
+  try {
+    const files = fs.readdirSync(MUSIC_DIR).filter((x) => /\.(mp3|m4a|wav|ogg|aac|flac)$/i.test(x));
+    return files.length ? path.join(MUSIC_DIR, files[Math.floor(Math.random() * files.length)]) : null;
+  } catch {
+    return null;
+  }
+}
+async function addMusic(video, dir) {
+  const music = pickMusic();
+  if (!music) return false;
+  const { duration } = await probe(video);
+  const tmp = path.join(dir, `music_${Date.now()}.mp4`);
+  const vol = Number(f.musicVolume) || 0.18;
+  await ffmpeg(
+    ['-y', '-i', video, '-stream_loop', '-1', '-i', music,
+      '-filter_complex',
+      `[0:a]asplit[n1][n2];[1:a]aresample=48000,aformat=channel_layouts=stereo,volume=${vol},afade=t=in:d=1.5,afade=t=out:st=${Math.max(0, duration - 2.5).toFixed(2)}:d=2.5[m0];` +
+        `[m0][n1]sidechaincompress=threshold=0.02:ratio=6:attack=15:release=400[m];[n2][m]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]`,
+      '-map', '0:v', '-map', '[a]', '-c:v', 'copy', ...AUDIO_OUT, '-t', duration.toFixed(2), '-movflags', '+faststart', tmp],
+    dir,
+  );
+  fs.renameSync(tmp, video);
+  log(`    ♪ musik: ${path.basename(music)}`);
+  return true;
 }
 
 async function renderVideo(name, segs, kind, film, info, dir, outFile, onProgress) {
@@ -399,26 +579,25 @@ async function renderVideo(name, segs, kind, film, info, dir, outFile, onProgres
   fs.writeFileSync(path.join(dir, `${name}.txt`), files.map((x) => `file '${x}'`).join('\n'));
   await ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', `${name}.txt`, '-c', 'copy', '-movflags', '+faststart', outFile], dir);
   for (const x of files) fs.rmSync(path.join(dir, x), { force: true });
+  await addMusic(outFile, dir);
   return total;
 }
 
-// Keep a vertical part close to its target length (e.g. 90 s):
-// speed the narrator up a little (max 15%), then drop original-audio moments if still too long.
-const segLen = (s, tempo = 1) => (s.t === 'asli' ? Math.max(1, Math.min(6, s.end - s.start)) : s.voice.dur / tempo + 0.3);
+// Keep a vertical part close to its target length (e.g. 90 s): the narrator may speak at most
+// 5% faster (more sounds rushed); then original-audio moments are dropped; otherwise it runs a bit longer.
+const segLen = (s, tempo = 1) => (s.t === 'asli' ? Math.max(1, Math.min(6, s.end - s.start)) : LEAD + s.voice.dur / tempo + TAIL);
 function fitPart(segs, target, partNo) {
   const total = () => segs.reduce((a, s) => a + segLen(s, s.tempo || 1), 0);
-  if (!target || total() <= target + 2) return;
-  const asli = segs.reduce((a, s) => a + (s.t === 'asli' ? segLen(s) : 0), 0);
-  const voice = total() - asli;
-  let tempo = voice / Math.max(1, target - asli);
-  if (tempo > 1.15) {
-    for (let i = segs.length - 1; i >= 0; i--) if (segs[i].t === 'asli') segs.splice(i, 1);
-    tempo = total() / target;
+  if (!target || total() <= target + 3) return;
+  for (let i = segs.length - 1; i >= 0 && total() > target + 3; i--) if (segs[i].t === 'asli') segs.splice(i, 1);
+  if (total() > target + 3) {
+    const fixed = segs.filter((s) => s.t === 'vo').length * (LEAD + TAIL);
+    const speech = total() - fixed;
+    const tempo = Math.min(1.05, Math.max(1, speech / Math.max(1, target - fixed)));
+    for (const s of segs) if (s.t === 'vo') s.tempo = tempo;
   }
-  tempo = Math.min(1.15, Math.max(1, tempo));
-  for (const s of segs) if (s.t === 'vo') s.tempo = tempo;
   const t = total();
-  log(`    Part ${partNo}: narasi dipercepat ${Math.round((tempo - 1) * 100)}% → ±${Math.round(t)} detik${t > target + 5 ? ` (masih lebih dari ${target} detik; pendekkan narasi part ini di NASKAH.txt kalau perlu)` : ''}`);
+  log(`    Part ${partNo}: ±${Math.round(t)} detik${t > target + 5 ? ` (lebih dari ${target} detik; pendekkan narasi part ini di NASKAH.txt kalau perlu)` : ''}`);
 }
 
 // ---------- one film ----------
@@ -438,6 +617,19 @@ async function processFilm(source, { title: titleIn, format } = {}) {
     const segments = info.hasAudio ? await transcribe(src.file, src.key, info.duration, dir) : [];
     log(`  ${segments.length} potongan dialog.`);
 
+    // what is on screen, so narration and footage match
+    let visual = [];
+    try {
+      ctx.cuts = await sceneCuts(src.file, src.key);
+      visual = await visualLog(src.file, src.key, info.duration, dir);
+      ctx.every = Math.max(4, Math.min(12, Math.round(info.duration / 480)));
+      ctx.unsafe = visual.filter((v) => v.kid === false).map((v) => v.t);
+      if (visual.length) log(`  AI sudah melihat ${visual.length} adegan${ctx.unsafe.length ? ` (${ctx.unsafe.length} ditandai tidak cocok untuk anak, dihindari)` : ''}.`);
+    } catch (e) {
+      if (e.fatal) throw e;
+      log(`  ! Analisis adegan dilewati: ${e.message}`);
+    }
+
     // 2. the script
     const outDir = path.join(OUT_ROOT, today, safeName(title));
     fs.mkdirSync(outDir, { recursive: true });
@@ -454,7 +646,7 @@ async function processFilm(source, { title: titleIn, format } = {}) {
       const r = await api('/api/recap', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ title, segments, duration: info.duration, chapters: f.chapters || undefined, notes: f.notes || '', language: 'id', partSeconds: f.partSeconds }),
+        body: JSON.stringify({ title, segments, visual, audience: f.audience, duration: info.duration, chapters: f.chapters || undefined, notes: f.notes || '', language: 'id', partSeconds: f.partSeconds }),
       });
       if (!r.chapters?.length) throw new Error('AI tidak menghasilkan naskah');
       if (!r.title) r.title = title;
@@ -472,7 +664,15 @@ async function processFilm(source, { title: titleIn, format } = {}) {
     const texts = new Set();
     const n = recap.chapters.length;
     const partIntro = (i) => `Part ${i + 1}. ${recap.chapters[i].hook || ''}`.trim();
-    const partOutro = (i) => (i < n - 1 ? `Bersambung ke part ${i + 2}.` : `Dan begitulah akhir kisah ${filmTitle}.`);
+    const kids = f.audience === 'anak';
+    const partOutro = (i) =>
+      i < n - 1
+        ? kids
+          ? `Wah, apa yang terjadi selanjutnya ya? Tonton terus di part ${i + 2}!`
+          : `Bersambung ke part ${i + 2}.`
+        : kids
+          ? `Dan begitulah akhir kisah ${filmTitle}. Sampai jumpa di cerita berikutnya, teman-teman!`
+          : `Dan begitulah akhir kisah ${filmTitle}.`;
     for (const ch of recap.chapters) for (const b of ch.beats) if (b.t === 'vo') texts.add(b.text);
     if (wantShort) recap.chapters.forEach((_, i) => (texts.add(partIntro(i)), texts.add(partOutro(i))));
     if (wantLong) {
@@ -482,7 +682,7 @@ async function processFilm(source, { title: titleIn, format } = {}) {
     const list = [...texts];
     const voice = new Map();
     let doneTts = 0;
-    log(`  Membuat suara narator (${list.length} kalimat, ${f.voice})…`);
+    log(`  Membuat suara narator (${list.length} kalimat, ${voiceName()})…`);
     let next = 0;
     const worker = async () => {
       while (next < list.length) {
@@ -493,7 +693,11 @@ async function processFilm(source, { title: titleIn, format } = {}) {
     };
     await Promise.all([worker(), worker(), worker()]);
 
-    const beatSegs = (ch) => ch.beats.map((b) => (b.t === 'vo' ? { t: 'vo', start: b.start, voice: voice.get(b.text) } : { ...b }));
+    // original-audio moments that show something unsuitable for children are skipped
+    const beatSegs = (ch) =>
+      ch.beats
+        .filter((b) => b.t === 'vo' || !isUnsafe(b.start, b.end - b.start))
+        .map((b) => (b.t === 'vo' ? { t: 'vo', start: b.start, end: b.end, voice: voice.get(b.text) } : { ...b }));
     const made = [];
 
     // 4a. vertical parts
@@ -505,9 +709,9 @@ async function processFilm(source, { title: titleIn, format } = {}) {
         const last = ch.beats.at(-1);
         const top = `${filmTitle}\nPart ${i + 1}`;
         const segs = [
-          { t: 'vo', start: teaser.start, voice: voice.get(partIntro(i)) },
+          { t: 'vo', start: teaser.start, end: teaser.end, voice: voice.get(partIntro(i)) },
           ...beatSegs(ch),
-          { t: 'vo', start: last.end, voice: voice.get(partOutro(i)) },
+          { t: 'vo', start: last.end, end: last.end + 8, voice: voice.get(partOutro(i)) },
         ].map((s) => ({ ...s, top }));
         fitPart(segs, f.partSeconds, i + 1);
         const name = `Part ${String(i + 1).padStart(2, '0')} - ${safeName(filmTitle, 60)}.mp4`;
@@ -525,9 +729,9 @@ async function processFilm(source, { title: titleIn, format } = {}) {
       const all = recap.chapters.flatMap(beatSegs);
       const firstVo = all.find((s) => s.t === 'vo');
       const segs = [
-        ...(recap.intro ? [{ t: 'vo', start: firstVo.start, voice: voice.get(recap.intro) }] : []),
+        ...(recap.intro ? [{ t: 'vo', start: firstVo.start, end: firstVo.end, voice: voice.get(recap.intro) }] : []),
         ...all,
-        ...(recap.outro ? [{ t: 'vo', start: recap.chapters.at(-1).beats.at(-1).end, voice: voice.get(recap.outro) }] : []),
+        ...(recap.outro ? [{ t: 'vo', start: recap.chapters.at(-1).beats.at(-1).end, end: recap.chapters.at(-1).beats.at(-1).end + 10, voice: voice.get(recap.outro) }] : []),
       ];
       const name = `${safeName(filmTitle, 70)} - Alur Cerita Lengkap.mp4`;
       log(`  Render video panjang (16:9, ${segs.length} potongan)…`);
@@ -565,6 +769,10 @@ async function processFilm(source, { title: titleIn, format } = {}) {
 
 // ---------- main ----------
 async function main() {
+  if (argv.includes('--tes-suara')) {
+    console.log('\n================  TES SUARA NARATOR  ================\n');
+    return voiceSamples();
+  }
   console.log('\n================  AUTOCLIP FILM (alur cerita + narasi AI)  ================\n');
   for (const [name, p] of [['yt-dlp', YTDLP], ['ffmpeg', FFMPEG], ['ffprobe', FFPROBE], ['font', FONT]]) {
     if (!fs.existsSync(p)) throw new Error(`${name} tidak ditemukan di ${p}. Jalankan SETUP-WORKER.bat dulu.`);
@@ -580,15 +788,24 @@ async function main() {
     title = (await ask('Judul film (membantu AI; Enter = dari nama file / YouTube):\n> ')) || undefined;
     const fm = await ask(`Format? 1 = short vertikal berseri (Part 1, 2, …)  2 = video panjang 16:9  3 = keduanya  (Enter = ${f.format})\n> `);
     if (/^[123]$/.test(fm)) f.format = +fm;
-    const vc = await ask(`Suara narator? 1 = Ardi (pria)  2 = Gadis (wanita)  (Enter = ${f.voice})\n> `);
-    if (vc === '1') f.voice = 'ardi';
-    if (vc === '2') f.voice = 'gadis';
+    const au = await ask(`Penonton? 1 = anak-anak (pendongeng ramah anak)  2 = umum  (Enter = ${f.audience === 'anak' ? '1' : '2'})\n> `);
+    if (au === '1') f.audience = 'anak';
+    if (au === '2') f.audience = 'umum';
+    console.log('Suara narator (contoh suaranya bisa didengar lewat TES-SUARA.bat):');
+    VOICE_CHOICES.forEach((v, i) => console.log(`  ${i + 1} = ${v.name}`));
+    const vc = await ask(`(Enter = ${voiceName()})\n> `);
+    if (/^[1-9]$/.test(vc) && VOICE_CHOICES[+vc - 1]) f.voice = VOICE_CHOICES[+vc - 1].id;
+    const gy = await ask(`Gaya suara? 1 = normal  2 = ceria (lebih tinggi & bersemangat)  (Enter = ${f.pitch === '+0Hz' ? '1' : '2'})\n> `);
+    if (gy === '1') Object.assign(f, { pitch: '+0Hz', rate: '-5%' });
+    if (gy === '2') Object.assign(f, { pitch: '+6Hz', rate: '+0%' });
     const wm = await ask(`Watermark kecil? (Enter = ${f.watermark || 'tanpa'} | - = hapus)\n> `);
     if (wm) f.watermark = wm === '-' ? '' : wm.slice(0, 40);
     saveF();
   }
   if (!format) format = f.format;
 
+  fs.mkdirSync(MUSIC_DIR, { recursive: true });
+  if (!pickMusic()) log(`Info: belum ada musik latar. Taruh file musik (mp3) bebas royalti di: ${MUSIC_DIR}`);
   log('Mengecek suara AI…');
   await checkVoice();
 

@@ -28,6 +28,11 @@ export async function POST(req) {
     notes: String(body.notes || '').slice(0, 800),
     language: body.language === 'en' ? 'en' : 'id',
     partSeconds: Math.min(180, Math.max(30, Number(body.partSeconds) || 90)),
+    audience: body.audience === 'anak' ? 'anak' : 'umum',
+    visual: (Array.isArray(body.visual) ? body.visual : [])
+      .filter((v) => Number.isFinite(v?.t) && v?.desc)
+      .slice(0, 1500)
+      .map((v) => ({ t: v.t, desc: String(v.desc).slice(0, 160), kid: v.kid !== false })),
   });
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
