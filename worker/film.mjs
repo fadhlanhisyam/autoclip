@@ -240,7 +240,7 @@ async function checkVoice() {
       log('  → Memakai suara bawaan Windows sebagai cadangan (kurang natural).');
       return true;
     } catch (e2) {
-      throw Object.assign(new Error(`Suara AI tidak tersedia: ${e.message}. Cek koneksi internet, lalu coba lagi.`), { fatal: true });
+      throw Object.assign(new Error(`Suara AI tidak tersedia: ${e.message}. Cek koneksi internet lalu coba lagi; kalau tetap HTTP 403, Microsoft mengubah sistemnya lagi (kabari Claude untuk update).`), { fatal: true });
     }
   }
 }

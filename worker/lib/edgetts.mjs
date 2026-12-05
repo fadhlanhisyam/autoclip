@@ -6,13 +6,13 @@
 
 import https from 'node:https';
 import crypto from 'node:crypto';
+import { secMsGecV2 } from './edgedrm.mjs';
 
 const TRUSTED_CLIENT_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
 const CHROMIUM_FULL = '143.0.3650.75';
 const CHROMIUM_MAJOR = CHROMIUM_FULL.split('.')[0];
 const HOST = process.env.EDGE_TTS_HOST || 'speech.platform.bing.com';
 const PATH = '/consumer/speech/synthesize/readaloud/edge/v1';
-const WIN_EPOCH = 11644473600;
 let clockSkew = 0; // seconds, corrected from the server's Date header after a 403
 
 export const VOICES = {
@@ -20,12 +20,8 @@ export const VOICES = {
   gadis: 'id-ID-GadisNeural',
 };
 
-function secMsGec() {
-  let ticks = Date.now() / 1000 + clockSkew + WIN_EPOCH;
-  ticks -= ticks % 300;
-  ticks *= 1e7; // 100-nanosecond intervals
-  return crypto.createHash('sha256').update(`${ticks.toFixed(0)}${TRUSTED_CLIENT_TOKEN}`, 'ascii').digest('hex').toUpperCase();
-}
+// token format changed by Microsoft in 2026 ("v2"): see edgedrm.mjs
+const secMsGec = () => secMsGecV2(Date.now() / 1000 + clockSkew);
 const uuid = () => crypto.randomUUID().replace(/-/g, '');
 const dateStr = () => new Date().toUTCString().replace('GMT', 'GMT+0000 (Coordinated Universal Time)');
 const escXml = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
@@ -166,7 +162,7 @@ function splitHeaders(text) {
 export async function synthesize(text, { voice = VOICES.ardi, rate = '+0%', pitch = '+0Hz', volume = '+0%' } = {}) {
   const voiceName = voice.includes('Microsoft') ? voice : `Microsoft Server Speech Text to Speech Voice (${voice.split('-').slice(0, 2).join('-')}, ${voice.split('-').slice(2).join('-')})`;
   const connect = () =>
-    wsConnect(HOST, `${PATH}?TrustedClientToken=${TRUSTED_CLIENT_TOKEN}&ConnectionId=${uuid()}&Sec-MS-GEC=${secMsGec()}&Sec-MS-GEC-Version=1-${CHROMIUM_FULL}`, {
+    wsConnect(HOST, `${PATH}?TrustedClientToken=${TRUSTED_CLIENT_TOKEN}&ConnectionId=${uuid()}&Sec-MS-GEC=${secMsGec()}&Sec-MS-GEC-Version=2-${CHROMIUM_FULL}`, {
       Pragma: 'no-cache',
       'Cache-Control': 'no-cache',
       Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
