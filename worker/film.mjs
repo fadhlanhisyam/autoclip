@@ -567,6 +567,35 @@ async function addMusic(video, dir) {
   return true;
 }
 
+// Move a finished video from the work folder to the results folder (done by Node, not ffmpeg:
+// Windows security / an open media player can block ffmpeg from writing there directly).
+function placeOutput(tmp, finalFile) {
+  const ext = path.extname(finalFile);
+  const base = finalFile.slice(0, -ext.length);
+  for (let i = 0; i < 20; i++) {
+    const target = i ? `${base} (${i + 1})${ext}` : finalFile;
+    try {
+      if (fs.existsSync(target)) fs.rmSync(target, { force: true });
+    } catch {
+      continue; // old file is open in a player: use another name
+    }
+    try {
+      fs.renameSync(tmp, target);
+      return target;
+    } catch (e) {
+      if (e.code === 'EXDEV') {
+        fs.copyFileSync(tmp, target);
+        fs.rmSync(tmp, { force: true });
+        return target;
+      }
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e;
+    }
+  }
+  throw new Error(
+    `Tidak bisa menyimpan ke ${path.dirname(finalFile)} (akses ditolak). Tutup video yang sedang diputar, atau izinkan node.exe di Windows Security > Ransomware protection > Controlled folder access.`,
+  );
+}
+
 async function renderVideo(name, segs, kind, film, info, dir, outFile, onProgress) {
   const files = [];
   let total = 0;
@@ -577,10 +606,12 @@ async function renderVideo(name, segs, kind, film, info, dir, outFile, onProgres
     onProgress && onProgress(i + 1, segs.length);
   }
   fs.writeFileSync(path.join(dir, `${name}.txt`), files.map((x) => `file '${x}'`).join('\n'));
-  await ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', `${name}.txt`, '-c', 'copy', '-movflags', '+faststart', outFile], dir);
+  const tmp = path.join(dir, `${name}_final.mp4`);
+  await ffmpeg(['-y', '-f', 'concat', '-safe', '0', '-i', `${name}.txt`, '-c', 'copy', '-movflags', '+faststart', tmp], dir);
   for (const x of files) fs.rmSync(path.join(dir, x), { force: true });
-  await addMusic(outFile, dir);
-  return total;
+  await addMusic(tmp, dir);
+  const placed = placeOutput(tmp, outFile);
+  return { total, file: placed };
 }
 
 // Keep a vertical part close to its target length (e.g. 90 s): the narrator may speak at most
@@ -631,7 +662,7 @@ async function processFilm(source, { title: titleIn, format } = {}) {
     }
 
     // 2. the script
-    const outDir = path.join(OUT_ROOT, today, safeName(title));
+    const outDir = path.join(OUT_ROOT, today, safeName(title, 60));
     fs.mkdirSync(outDir, { recursive: true });
     const naskah = path.join(outDir, 'NASKAH.txt');
     const recapCache = path.join(CACHE, `film-${src.key}-naskah.txt`);
@@ -714,13 +745,13 @@ async function processFilm(source, { title: titleIn, format } = {}) {
           { t: 'vo', start: last.end, end: last.end + 8, voice: voice.get(partOutro(i)) },
         ].map((s) => ({ ...s, top }));
         fitPart(segs, f.partSeconds, i + 1);
-        const name = `Part ${String(i + 1).padStart(2, '0')} - ${safeName(filmTitle, 60)}.mp4`;
+        const name = `Part ${String(i + 1).padStart(2, '0')} - ${safeName(filmTitle, 45)}.mp4`;
         log(`  Render Part ${i + 1}/${n} (vertikal)…`);
-        const len = await renderVideo(`p${i}`, segs, 'short', src.file, info, dir, path.join(outDir, name), (a, b) => {
+        const { total: len, file } = await renderVideo(`p${i}`, segs, 'short', src.file, info, dir, path.join(outDir, name), (a, b) => {
           if (a % 8 === 0) log(`    potongan ${a}/${b}`);
         });
-        made.push({ file: path.join(outDir, name), title: `${filmTitle} — Part ${i + 1}`, hook: ch.hook, len });
-        log(`    ✓ ${name} (${fmtTime(len)})`);
+        made.push({ file, title: `${filmTitle} — Part ${i + 1}`, hook: ch.hook, len });
+        log(`    ✓ ${path.basename(file)} (${fmtTime(len)})`);
       }
     }
 
@@ -733,13 +764,13 @@ async function processFilm(source, { title: titleIn, format } = {}) {
         ...all,
         ...(recap.outro ? [{ t: 'vo', start: recap.chapters.at(-1).beats.at(-1).end, end: recap.chapters.at(-1).beats.at(-1).end + 10, voice: voice.get(recap.outro) }] : []),
       ];
-      const name = `${safeName(filmTitle, 70)} - Alur Cerita Lengkap.mp4`;
+      const name = `${safeName(filmTitle, 50)} - Alur Cerita Lengkap.mp4`;
       log(`  Render video panjang (16:9, ${segs.length} potongan)…`);
-      const len = await renderVideo('long', segs, 'long', src.file, info, dir, path.join(outDir, name), (a, b) => {
+      const { total: len, file } = await renderVideo('long', segs, 'long', src.file, info, dir, path.join(outDir, name), (a, b) => {
         if (a % 15 === 0) log(`    potongan ${a}/${b}`);
       });
-      made.push({ file: path.join(outDir, name), title: `${filmTitle} — Alur Cerita Lengkap`, hook: recap.intro, len });
-      log(`    ✓ ${name} (${fmtTime(len)})`);
+      made.push({ file, title: `${filmTitle} — Alur Cerita Lengkap`, hook: recap.intro, len });
+      log(`    ✓ ${path.basename(file)} (${fmtTime(len)})`);
     }
 
     // 5. captions for posting
